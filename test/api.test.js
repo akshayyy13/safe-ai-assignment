@@ -1,0 +1,79 @@
+'use strict';
+
+const assert = require('node:assert/strict');
+const { once } = require('node:events');
+const { after, before, test } = require('node:test');
+const { createApp } = require('../server');
+
+const base = { service: 'gateway', requests: 100, errors: 10, p95_ms: 120, cost_usd: 1 };
+const rows = [
+  { ...base, date: '2026-10-01', service: 'legacy' },
+  { ...base, date: '2026-10-23', p95_ms: 1000, cost_usd: -1 },
+  { ...base, date: '2026-10-24' },
+  { ...base, date: '2026-10-29', service: ' Gateway ', requests: 900, errors: 9, p95_ms: 200 },
+  { ...base, date: '2026-10-30', requests: 500, errors: -1, p95_ms: null },
+  { ...base, date: '2026-10-30', service: 'reports', requests: 0, errors: 0, p95_ms: null },
+];
+
+let server;
+let origin;
+
+before(async () => {
+  server = createApp(rows).listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  origin = `http://127.0.0.1:${server.address().port}`;
+});
+
+after(() => {
+  if (!server?.listening) return;
+  return new Promise((resolve, reject) => {
+    server.close((error) => error ? reject(error) : resolve());
+    server.closeIdleConnections?.();
+  });
+});
+
+test('lists all cleaned services, including those outside the default window', async () => {
+  const response = await fetch(`${origin}/api/services`);
+
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), { services: ['gateway', 'legacy', 'reports'] });
+});
+
+test('returns weighted error rate, peak daily p95, and scoped quality issues', async () => {
+  const response = await fetch(`${origin}/api/summary?service=%20Gateway%20`);
+  const body = await response.json();
+
+  assert.equal(response.status, 200);
+  assert.deepEqual(body.window, { from: '2026-10-24', to: '2026-10-30' });
+  assert.deepEqual(body.services, [{
+    service: 'gateway',
+    requests: 1000,
+    error_rate: 19 / 1000,
+    peak_daily_p95: { p95_ms: 200, date: '2026-10-29' },
+  }]);
+  assert.equal(body.data_quality.count, 3);
+  assert.deepEqual(body.data_quality.issues.map(({ field }) => field), ['service', 'errors', 'p95_ms']);
+});
+
+test('returns all services in the window and a null rate for zero eligible requests', async () => {
+  const response = await fetch(`${origin}/api/summary`);
+  const body = await response.json();
+
+  assert.equal(response.status, 200);
+  assert.deepEqual(body.services.map(({ service }) => service), ['gateway', 'reports']);
+  assert.equal(body.services[1].requests, 0);
+  assert.equal(body.services[1].error_rate, null);
+  assert.equal(body.services[1].peak_daily_p95, null);
+  assert.equal(body.data_quality.count, 4);
+});
+
+test('returns an empty result for a service without rows in the window', async () => {
+  const response = await fetch(`${origin}/api/summary?service=legacy`);
+
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), {
+    window: { from: '2026-10-24', to: '2026-10-30' },
+    services: [],
+    data_quality: { count: 0, issues: [] },
+  });
+});
