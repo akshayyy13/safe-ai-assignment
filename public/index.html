@@ -1,0 +1,275 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Service usage dashboard</title>
+  <style>
+    :root {
+      color-scheme: light;
+      font-family: system-ui, sans-serif;
+      color: #162432;
+      background: #f0f4f7;
+      line-height: 1.5;
+    }
+
+    *, *::before, *::after { box-sizing: border-box; }
+    body { margin: 0; }
+    [hidden] { display: none !important; }
+    h1, h2, p { margin: 0; }
+    h1 { font-size: clamp(1.75rem, 4vw, 2.5rem); line-height: 1.15; letter-spacing: -0.035em; }
+    h2 { font-size: 1.125rem; }
+
+    .container { width: min(100% - 2rem, 62rem); margin-inline: auto; }
+    .banner {
+      padding: 2.75rem 0 2.5rem;
+      color: #fff;
+      background: #162f3e;
+      border-bottom: 4px solid #438981;
+    }
+    #reporting-window { margin-top: 0.5rem; color: #d2e5e8; font-variant-numeric: tabular-nums; }
+    main { padding-block: 1.5rem 2rem; }
+
+    .card {
+      background: #fff;
+      border: 1px solid #d4dfe5;
+      border-radius: 0.75rem;
+      margin-bottom: 1rem;
+      overflow: hidden;
+    }
+    .card-header {
+      display: flex;
+      align-items: end;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 0.75rem 1rem;
+      padding: 1rem 1.25rem;
+    }
+    .filter { display: grid; gap: 0.25rem; }
+    .filter label { font-size: 0.8125rem; font-weight: 650; }
+    select {
+      min-height: 2.5rem;
+      min-width: 11rem;
+      padding: 0.375rem 0.625rem;
+      border: 1px solid #879ba8;
+      border-radius: 0.375rem;
+      background: #fff;
+      color: inherit;
+      font: inherit;
+    }
+    select:focus-visible { outline: 3px solid #286f69; outline-offset: 2px; }
+    #filter-status { padding: 0 1.25rem 1rem; }
+    .muted { color: #4a5e6d; font-size: 0.875rem; }
+    .error { color: #972818; }
+
+    table { width: 100%; border-collapse: collapse; text-align: left; }
+    th, td { padding: 0.75rem 1.25rem; vertical-align: top; }
+    thead { background: #eaf2f5; }
+    thead th { font-size: 0.875rem; }
+    tbody tr { border-top: 1px solid #e2e9ed; }
+    tbody th { font-weight: 650; overflow-wrap: anywhere; }
+    .metric { font-weight: 650; font-variant-numeric: tabular-nums; }
+    .metric-detail { display: block; margin-top: 0.125rem; }
+
+    .quality { padding: 1rem 1.25rem; }
+    #quality-status { margin-top: 0.25rem; }
+    #quality-issues { margin: 0.625rem 0 0; padding-left: 1.25rem; }
+    #quality-issues li + li { margin-top: 0.375rem; }
+
+    @media (max-width: 36rem) {
+      .banner { padding-block: 1.75rem; }
+      main { padding-top: 1rem; }
+      th, td { padding-inline: 0.625rem; }
+      .metric-detail { font-size: 0.75rem; }
+    }
+  </style>
+</head>
+<body>
+  <header class="banner">
+    <div class="container">
+      <h1>Service usage dashboard</h1>
+      <p id="reporting-window"></p>
+    </div>
+  </header>
+
+  <main class="container">
+    <section class="card" aria-labelledby="performance-heading">
+      <div class="card-header">
+        <div>
+          <h2 id="performance-heading">Service performance</h2>
+          <p id="summary-status" class="muted" role="status">Loading service performance…</p>
+        </div>
+        <div class="filter">
+          <label for="service-filter">Service</label>
+          <select id="service-filter" disabled>
+            <option value="">All services</option>
+          </select>
+        </div>
+      </div>
+      <p id="filter-status" class="muted error" role="status" hidden></p>
+      <table id="service-table" aria-labelledby="performance-heading" hidden>
+        <thead>
+          <tr>
+            <th scope="col">Service</th>
+            <th scope="col" aria-sort="descending">Error rate</th>
+            <th scope="col">Peak daily p95</th>
+          </tr>
+        </thead>
+        <tbody id="service-rows"></tbody>
+      </table>
+    </section>
+
+    <section id="quality-panel" class="card quality" aria-labelledby="quality-heading" hidden>
+      <h2 id="quality-heading">Data quality</h2>
+      <p id="quality-status" class="muted"></p>
+      <ul id="quality-issues" hidden></ul>
+    </section>
+  </main>
+
+  <script>
+    'use strict';
+
+    const filter = document.querySelector('#service-filter');
+    const filterStatus = document.querySelector('#filter-status');
+    const summaryStatus = document.querySelector('#summary-status');
+    const reportingWindow = document.querySelector('#reporting-window');
+    const table = document.querySelector('#service-table');
+    const tableBody = document.querySelector('#service-rows');
+    const qualityPanel = document.querySelector('#quality-panel');
+    const qualityStatus = document.querySelector('#quality-status');
+    const qualityIssues = document.querySelector('#quality-issues');
+    const numbers = new Intl.NumberFormat('en-US');
+    const percentages = new Intl.NumberFormat('en-US', {
+      style: 'percent',
+      maximumFractionDigits: 2,
+    });
+    const dates = new Intl.DateTimeFormat('en-US', {
+      month: 'short',
+      day: 'numeric',
+      timeZone: 'UTC',
+    });
+    const ranges = new Intl.DateTimeFormat('en-US', {
+      month: 'short',
+      day: 'numeric',
+      year: 'numeric',
+      timeZone: 'UTC',
+    });
+    let pendingSummary;
+
+    async function getJson(url, options) {
+      const response = await fetch(url, options);
+      if (!response.ok) throw new Error('Request failed');
+      return response.json();
+    }
+
+    function renderMetric(value, detail) {
+      const cell = document.createElement('td');
+      const metric = document.createElement('span');
+      metric.className = 'metric';
+      metric.textContent = value;
+      cell.append(metric);
+      if (detail) {
+        const caption = document.createElement('span');
+        caption.className = 'metric-detail muted';
+        caption.textContent = detail;
+        cell.append(caption);
+      }
+      return cell;
+    }
+
+    function renderService(service) {
+      const row = document.createElement('tr');
+      const name = document.createElement('th');
+      name.scope = 'row';
+      name.textContent = service.service;
+
+      const errorRate = service.error_rate === null
+        ? 'Unavailable'
+        : percentages.format(service.error_rate);
+      const peak = service.peak_daily_p95;
+      row.append(
+        name,
+        renderMetric(errorRate, `${numbers.format(service.requests)} requests`),
+        peak
+          ? renderMetric(`${numbers.format(peak.p95_ms)} ms`, dates.format(new Date(peak.date)))
+          : renderMetric('Unavailable'),
+      );
+      return row;
+    }
+
+    function describeIssue(issue) {
+      const location = `${issue.date} · ${issue.service} · row ${issue.row}`;
+      switch (issue.type) {
+        case 'service_normalized':
+          return `${location} — normalized the service name from “${issue.before}” to “${issue.after}”.`;
+        case 'service_corrected':
+          return `${location} — reassigned from ${issue.before} to ${issue.after} based on the row’s request volume and p95.`;
+        case 'duplicate_removed':
+          return `${location} — removed a duplicate. Kept row ${issue.keptRow}.`;
+        case 'invalid_numeric': {
+          const reason = issue.before === null ? 'missing' : `invalid (${issue.before})`;
+          return `${location} — ${reason} ${issue.field} excluded from the metrics that use it.`;
+        }
+      }
+    }
+
+    function renderSummary({ window, services, data_quality: quality }) {
+      reportingWindow.textContent = window.from
+        ? ranges.formatRange(new Date(window.from), new Date(window.to))
+        : 'No reporting dates';
+
+      services.sort((a, b) => (b.error_rate ?? -1) - (a.error_rate ?? -1));
+      tableBody.replaceChildren(...services.map(renderService));
+      table.hidden = services.length === 0;
+      summaryStatus.textContent = services.length
+        ? `${services.length} ${services.length === 1 ? 'service' : 'services'}`
+        : 'No data matches this filter.';
+
+      qualityStatus.textContent = `${quality.count} ${quality.count === 1 ? 'issue' : 'issues'} in this view`;
+      qualityIssues.replaceChildren(...quality.issues.map((issue) => {
+        const item = document.createElement('li');
+        item.textContent = describeIssue(issue);
+        return item;
+      }));
+      qualityIssues.hidden = quality.count === 0;
+      qualityPanel.hidden = false;
+    }
+
+    async function loadSummary() {
+      pendingSummary?.abort();
+      const request = new AbortController();
+      pendingSummary = request;
+      const query = filter.value ? `?service=${encodeURIComponent(filter.value)}` : '';
+
+      summaryStatus.textContent = 'Loading service performance…';
+      summaryStatus.classList.remove('error');
+      table.hidden = true;
+      qualityPanel.hidden = true;
+      try {
+        const summary = await getJson(`/api/summary${query}`, { signal: request.signal });
+        if (!request.signal.aborted) renderSummary(summary);
+      } catch {
+        if (!request.signal.aborted) {
+          summaryStatus.textContent = 'Could not load service performance. Try refreshing the page.';
+          summaryStatus.classList.add('error');
+        }
+      }
+    }
+
+    async function loadServiceOptions() {
+      try {
+        const { services } = await getJson('/api/services');
+        filter.append(...services.map((name) => new Option(name, name)));
+        filter.disabled = false;
+      } catch {
+        filterStatus.textContent = 'Could not load the service filter.';
+        filterStatus.hidden = false;
+      }
+    }
+
+    filter.addEventListener('change', loadSummary);
+    loadServiceOptions();
+    loadSummary();
+  </script>
+</body>
+</html>

@@ -1,6 +1,7 @@
 'use strict';
 
 const express = require('express');
+const path = require('node:path');
 const { cleanRows } = require('./cleaning');
 
 function reportingWindow(rows) {
@@ -72,6 +73,8 @@ function createApp(sourceRows) {
       data_quality: { count: scopedIssues.length, issues: scopedIssues },
     });
   });
+
+  app.use(express.static(path.join(__dirname, 'public')));
 
   return app;
 }

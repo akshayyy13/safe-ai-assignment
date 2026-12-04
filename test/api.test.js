@@ -32,6 +32,14 @@ after(() => {
   });
 });
 
+test('serves the dashboard page at the root URL', async () => {
+  const response = await fetch(`${origin}/`);
+
+  assert.equal(response.status, 200);
+  assert.match(response.headers.get('content-type'), /^text\/html/);
+  assert.match(await response.text(), /<select id="service-filter"/);
+});
+
 test('lists all cleaned services, including those outside the default window', async () => {
   const response = await fetch(`${origin}/api/services`);
 
