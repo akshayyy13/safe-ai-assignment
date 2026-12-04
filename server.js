@@ -17,6 +17,12 @@ function reportingWindow(rows) {
   return to ? { from: shiftDate(to, -6), to } : { from: null, to: null };
 }
 
+function isIsoDate(date) {
+  if (typeof date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(date)) return false;
+  const parsed = new Date(date);
+  return Number.isFinite(parsed.getTime()) && parsed.toISOString().slice(0, 10) === date;
+}
+
 function sumTraffic(rows) {
   let requests = 0;
   let errors = 0;
@@ -75,7 +81,7 @@ function worseningServices(byService, window) {
 function createApp(sourceRows) {
   const { rows, issues } = cleanRows(sourceRows);
   const services = [...new Set(rows.map(({ service }) => service))].sort();
-  const window = reportingWindow(rows);
+  const defaultWindow = reportingWindow(rows);
   const app = express();
 
   app.get('/api/services', (_req, res) => {
@@ -83,11 +89,16 @@ function createApp(sourceRows) {
   });
 
   app.get('/api/summary', (req, res) => {
-    const { service = '' } = req.query;
+    const { service = '', from, to } = req.query;
     if (typeof service !== 'string') {
       return res.status(400).json({ error: 'Provide a single service name.' });
     }
 
+    const hasDateFilter = from !== undefined || to !== undefined;
+    if (hasDateFilter && (!isIsoDate(from) || !isIsoDate(to) || from > to)) {
+      return res.status(400).json({ error: 'Provide both dates in YYYY-MM-DD order, from earliest to latest.' });
+    }
+    const window = hasDateFilter ? { from, to } : defaultWindow;
     const selected = service.trim().toLowerCase();
     const matches = (row) => (
       row.date >= window.from && row.date <= window.to &&

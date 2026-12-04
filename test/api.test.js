@@ -104,3 +104,43 @@ test('returns an empty result for a service without rows in the window', async (
     data_quality: { count: 0, issues: [] },
   });
 });
+
+test('combines inclusive dates with the service filter and scopes the quality issues', async () => {
+  const response = await fetch(`${origin}/api/summary?from=2026-10-23&to=2026-10-24&service=gateway`);
+  const body = await response.json();
+
+  assert.equal(response.status, 200);
+  assert.deepEqual(body.window, { from: '2026-10-23', to: '2026-10-24' });
+  assert.deepEqual(body.services, [{
+    service: 'gateway',
+    requests: 200,
+    error_rate: 0.1,
+    peak_daily_p95: { date: '2026-10-23', p95_ms: 1000 },
+  }]);
+  assert.deepEqual(body.worsening_services, []);
+  assert.equal(body.data_quality.count, 1);
+  assert.equal(body.data_quality.issues[0].field, 'cost_usd');
+});
+
+test('returns an empty result for a valid date range outside the dataset', async () => {
+  const response = await fetch(`${origin}/api/summary?from=2026-11-01&to=2026-11-01`);
+  const body = await response.json();
+
+  assert.equal(response.status, 200);
+  assert.deepEqual(body.services, []);
+  assert.deepEqual(body.worsening_services, []);
+  assert.deepEqual(body.data_quality, { count: 0, issues: [] });
+});
+
+test('rejects partial, repeated, impossible, and reversed date ranges', async () => {
+  for (const query of [
+    'from=2026-10-24',
+    'from=2026-10-01&from=2026-10-24&to=2026-10-30',
+    'from=2026-02-30&to=2026-10-30',
+    'from=2026-10-30&to=2026-10-24',
+  ]) {
+    const response = await fetch(`${origin}/api/summary?${query}`);
+    assert.equal(response.status, 400, query);
+    assert.equal(typeof (await response.json()).error, 'string');
+  }
+});

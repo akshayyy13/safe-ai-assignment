@@ -45,11 +45,16 @@
       gap: 0.75rem 1rem;
       padding: 1rem 1.25rem;
     }
+    .filters, .date-range {
+      display: flex;
+      align-items: end;
+      flex-wrap: wrap;
+      gap: 0.75rem;
+    }
     .filter { display: grid; gap: 0.25rem; }
     .filter label { font-size: 0.8125rem; font-weight: 650; }
-    select {
+    select, input[type="date"], button {
       min-height: 2.5rem;
-      min-width: 11rem;
       padding: 0.375rem 0.625rem;
       border: 1px solid #879ba8;
       border-radius: 0.375rem;
@@ -57,8 +62,11 @@
       color: inherit;
       font: inherit;
     }
-    select:focus-visible { outline: 3px solid #286f69; outline-offset: 2px; }
-    #filter-status { padding: 0 1.25rem 1rem; }
+    select { min-width: 10rem; }
+    button { cursor: pointer; }
+    button[type="submit"] { color: #fff; background: #22665e; border-color: #22665e; }
+    :is(select, input, button):focus-visible { outline: 3px solid #286f69; outline-offset: 2px; }
+    #filter-status, #range-status { padding: 0 1.25rem 1rem; }
     .muted { color: #4a5e6d; font-size: 0.875rem; }
     .error { color: #972818; }
 
@@ -107,14 +115,29 @@
           <h2 id="performance-heading">Service performance</h2>
           <p id="summary-status" class="muted" role="status">Loading service performance…</p>
         </div>
-        <div class="filter">
-          <label for="service-filter">Service</label>
-          <select id="service-filter" disabled>
-            <option value="">All services</option>
-          </select>
+        <div class="filters">
+          <div class="filter">
+            <label for="service-filter">Service</label>
+            <select id="service-filter" disabled>
+              <option value="">All services</option>
+            </select>
+          </div>
+          <form id="date-filter" class="date-range" aria-label="Date range">
+            <div class="filter">
+              <label for="from-date">Start date</label>
+              <input id="from-date" type="date" required>
+            </div>
+            <div class="filter">
+              <label for="to-date">End date</label>
+              <input id="to-date" type="date" required>
+            </div>
+            <button type="submit">Apply dates</button>
+            <button type="reset">Reset dates</button>
+          </form>
         </div>
       </div>
       <p id="filter-status" class="muted error" role="status" hidden></p>
+      <p id="range-status" class="muted error" role="alert" hidden></p>
       <table id="service-table" aria-labelledby="performance-heading" hidden>
         <thead>
           <tr>
@@ -139,6 +162,10 @@
 
     const filter = document.querySelector('#service-filter');
     const filterStatus = document.querySelector('#filter-status');
+    const dateFilter = document.querySelector('#date-filter');
+    const fromDate = document.querySelector('#from-date');
+    const toDate = document.querySelector('#to-date');
+    const rangeStatus = document.querySelector('#range-status');
     const summaryStatus = document.querySelector('#summary-status');
     const reportingWindow = document.querySelector('#reporting-window');
     const table = document.querySelector('#service-table');
@@ -166,6 +193,7 @@
       timeZone: 'UTC',
     });
     let pendingSummary;
+    let appliedDates;
 
     async function getJson(url, options) {
       const response = await fetch(url, options);
@@ -240,6 +268,10 @@
       reportingWindow.textContent = window.from
         ? ranges.formatRange(new Date(window.from), new Date(window.to))
         : 'No reporting dates';
+      if (!fromDate.value && !toDate.value) {
+        fromDate.value = window.from ?? '';
+        toDate.value = window.to ?? '';
+      }
       renderWarnings(flags);
 
       services.sort((a, b) => (b.error_rate ?? -1) - (a.error_rate ?? -1));
@@ -263,7 +295,9 @@
       pendingSummary?.abort();
       const request = new AbortController();
       pendingSummary = request;
-      const query = filter.value ? `?service=${encodeURIComponent(filter.value)}` : '';
+      const params = new URLSearchParams(appliedDates);
+      if (filter.value) params.set('service', filter.value);
+      const query = params.toString();
 
       summaryStatus.textContent = 'Loading service performance…';
       summaryStatus.classList.remove('error');
@@ -271,7 +305,9 @@
       warningsPanel.hidden = true;
       qualityPanel.hidden = true;
       try {
-        const summary = await getJson(`/api/summary${query}`, { signal: request.signal });
+        const summary = await getJson(query ? `/api/summary?${query}` : '/api/summary', {
+          signal: request.signal,
+        });
         if (!request.signal.aborted) renderSummary(summary);
       } catch {
         if (!request.signal.aborted) {
@@ -293,6 +329,24 @@
     }
 
     filter.addEventListener('change', loadSummary);
+    dateFilter.addEventListener('input', () => { rangeStatus.hidden = true; });
+    dateFilter.addEventListener('submit', (event) => {
+      event.preventDefault();
+      if (fromDate.value > toDate.value) {
+        rangeStatus.textContent = 'Start date must be on or before the end date.';
+        rangeStatus.hidden = false;
+        toDate.focus();
+        return;
+      }
+      rangeStatus.hidden = true;
+      appliedDates = { from: fromDate.value, to: toDate.value };
+      loadSummary();
+    });
+    dateFilter.addEventListener('reset', () => {
+      rangeStatus.hidden = true;
+      appliedDates = undefined;
+      loadSummary();
+    });
     loadServiceOptions();
     loadSummary();
   </script>
