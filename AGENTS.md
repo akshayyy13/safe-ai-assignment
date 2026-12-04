@@ -11,7 +11,7 @@ with 10 minutes each morning.
 
 - Node 18+, Express is the only runtime dependency. No other dependency
   without my approval. No dev dependencies (use `node --test`).
-- One command: `npm install && npm start`, serving on port 3000.
+- One command after cloning: `npm start`, which installs dependencies and serves on port 3000.
 - Frontend is plain HTML/CSS/vanilla JS in public/. No framework, no bundler.
 - No secrets, no employer code, no runtime network calls (no CDN scripts).
 - Don't add features beyond what I ask. Ask before expanding scope.

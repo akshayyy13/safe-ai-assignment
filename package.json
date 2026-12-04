@@ -5,6 +5,7 @@
     "node": ">=18"
   },
   "scripts": {
+    "prestart": "npm install --prefer-offline --no-audit --no-fund",
     "start": "node server.js",
     "test": "node --test"
   },

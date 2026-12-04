@@ -1,6 +1,12 @@
 # Service usage dashboard
 
-Run `npm install && npm start` with Node.js 18 or newer, then open [the dashboard](http://localhost:3000).
+After cloning, run this command in the repository with Node.js 18 or newer:
+
+```sh
+npm start
+```
+
+It installs dependencies and starts the server. Open [the dashboard](http://localhost:3000).
 Run `npm test` to verify the cleaning rules and API.
 
 ## Morning review
