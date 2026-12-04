@@ -71,6 +71,8 @@
     .metric { font-weight: 650; font-variant-numeric: tabular-nums; }
     .metric-detail { display: block; margin-top: 0.125rem; }
 
+    .warnings { padding: 1rem 1.25rem; border-color: #d5b779; background: #fff7e8; }
+    .warnings ul { margin: 0.5rem 0 0; padding-left: 1.25rem; }
     .quality { padding: 1rem 1.25rem; }
     #quality-status { margin-top: 0.25rem; }
     #quality-issues { margin: 0.625rem 0 0; padding-left: 1.25rem; }
@@ -93,6 +95,12 @@
   </header>
 
   <main class="container">
+    <section id="warnings-panel" class="card warnings" aria-labelledby="warnings-heading" hidden>
+      <h2 id="warnings-heading">Rising error rates</h2>
+      <p class="muted">Weighted error rate rose by at least 0.25 percentage points in the last three days compared with the preceding three.</p>
+      <ul id="warnings-list"></ul>
+    </section>
+
     <section class="card" aria-labelledby="performance-heading">
       <div class="card-header">
         <div>
@@ -135,6 +143,8 @@
     const reportingWindow = document.querySelector('#reporting-window');
     const table = document.querySelector('#service-table');
     const tableBody = document.querySelector('#service-rows');
+    const warningsPanel = document.querySelector('#warnings-panel');
+    const warningsList = document.querySelector('#warnings-list');
     const qualityPanel = document.querySelector('#quality-panel');
     const qualityStatus = document.querySelector('#quality-status');
     const qualityIssues = document.querySelector('#quality-issues');
@@ -143,6 +153,7 @@
       style: 'percent',
       maximumFractionDigits: 2,
     });
+    const points = new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 });
     const dates = new Intl.DateTimeFormat('en-US', {
       month: 'short',
       day: 'numeric',
@@ -213,10 +224,23 @@
       }
     }
 
-    function renderSummary({ window, services, data_quality: quality }) {
+    function renderWarnings(flags) {
+      warningsList.replaceChildren(...flags.map((flag) => {
+        const item = document.createElement('li');
+        const previous = percentages.format(flag.previous_error_rate);
+        const recent = percentages.format(flag.recent_error_rate);
+        const increase = points.format(flag.increase * 100);
+        item.textContent = `${flag.service} rose from ${previous} to ${recent} (+${increase} pp).`;
+        return item;
+      }));
+      warningsPanel.hidden = flags.length === 0;
+    }
+
+    function renderSummary({ window, services, worsening_services: flags, data_quality: quality }) {
       reportingWindow.textContent = window.from
         ? ranges.formatRange(new Date(window.from), new Date(window.to))
         : 'No reporting dates';
+      renderWarnings(flags);
 
       services.sort((a, b) => (b.error_rate ?? -1) - (a.error_rate ?? -1));
       tableBody.replaceChildren(...services.map(renderService));
@@ -244,6 +268,7 @@
       summaryStatus.textContent = 'Loading service performance…';
       summaryStatus.classList.remove('error');
       table.hidden = true;
+      warningsPanel.hidden = true;
       qualityPanel.hidden = true;
       try {
         const summary = await getJson(`/api/summary${query}`, { signal: request.signal });

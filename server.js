@@ -4,25 +4,39 @@ const express = require('express');
 const path = require('node:path');
 const { cleanRows } = require('./cleaning');
 
-function reportingWindow(rows) {
-  const to = rows.reduce((latest, { date }) => date > latest ? date : latest, '');
-  if (!to) return { from: null, to: null };
+const worseningThreshold = 0.0025;
 
-  const start = new Date(to);
-  start.setUTCDate(start.getUTCDate() - 6);
-  return { from: start.toISOString().slice(0, 10), to };
+function shiftDate(date, days) {
+  const shifted = new Date(date);
+  shifted.setUTCDate(shifted.getUTCDate() + days);
+  return shifted.toISOString().slice(0, 10);
 }
 
-function summarizeService(service, rows) {
+function reportingWindow(rows) {
+  const to = rows.reduce((latest, { date }) => date > latest ? date : latest, '');
+  return to ? { from: shiftDate(to, -6), to } : { from: null, to: null };
+}
+
+function sumTraffic(rows) {
   let requests = 0;
   let errors = 0;
-  let peakLatency = null;
-
   for (const row of rows) {
     if (row.requests !== null && row.errors !== null) {
       requests += row.requests;
       errors += row.errors;
     }
+  }
+  return { requests, errors };
+}
+
+function errorRate({ requests, errors }) {
+  return requests > 0 ? errors / requests : null;
+}
+
+function summarizeService(service, rows) {
+  const traffic = sumTraffic(rows);
+  let peakLatency = null;
+  for (const row of rows) {
     if (row.p95_ms !== null && (peakLatency === null || row.p95_ms > peakLatency.p95_ms)) {
       peakLatency = { p95_ms: row.p95_ms, date: row.date };
     }
@@ -30,10 +44,32 @@ function summarizeService(service, rows) {
 
   return {
     service,
-    requests,
-    error_rate: requests > 0 ? errors / requests : null,
+    requests: traffic.requests,
+    error_rate: errorRate(traffic),
     peak_daily_p95: peakLatency,
   };
+}
+
+function worseningServices(byService, window) {
+  if (!window.to) return [];
+  const previousStart = shiftDate(window.to, -5);
+  if (window.from > previousStart) return [];
+  const recentStart = shiftDate(window.to, -2);
+
+  const flags = [];
+  for (const [service, rows] of byService) {
+    const previous = errorRate(sumTraffic(rows.filter(
+      ({ date }) => date >= previousStart && date < recentStart,
+    )));
+    const recent = errorRate(sumTraffic(rows.filter(({ date }) => date >= recentStart)));
+    if (previous === null || recent === null) continue;
+
+    const increase = recent - previous;
+    if (increase + Number.EPSILON >= worseningThreshold) {
+      flags.push({ service, previous_error_rate: previous, recent_error_rate: recent, increase });
+    }
+  }
+  return flags.sort((a, b) => b.increase - a.increase || a.service.localeCompare(b.service));
 }
 
 function createApp(sourceRows) {
@@ -70,6 +106,7 @@ function createApp(sourceRows) {
     res.json({
       window,
       services: summaries,
+      worsening_services: worseningServices(byService, window),
       data_quality: { count: scopedIssues.length, issues: scopedIssues },
     });
   });

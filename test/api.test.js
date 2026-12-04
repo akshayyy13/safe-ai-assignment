@@ -13,6 +13,10 @@ const rows = [
   { ...base, date: '2026-10-29', service: ' Gateway ', requests: 900, errors: 9, p95_ms: 200 },
   { ...base, date: '2026-10-30', requests: 500, errors: -1, p95_ms: null },
   { ...base, date: '2026-10-30', service: 'reports', requests: 0, errors: 0, p95_ms: null },
+  { ...base, date: '2026-10-25', service: 'search' },
+  { ...base, date: '2026-10-27', service: 'search', requests: 900, errors: 9 },
+  { ...base, date: '2026-10-28', service: 'search', errors: 0 },
+  { ...base, date: '2026-10-30', service: 'search', requests: 900, errors: 45 },
 ];
 
 let server;
@@ -44,7 +48,7 @@ test('lists all cleaned services, including those outside the default window', a
   const response = await fetch(`${origin}/api/services`);
 
   assert.equal(response.status, 200);
-  assert.deepEqual(await response.json(), { services: ['gateway', 'legacy', 'reports'] });
+  assert.deepEqual(await response.json(), { services: ['gateway', 'legacy', 'reports', 'search'] });
 });
 
 test('returns weighted error rate, peak daily p95, and scoped quality issues', async () => {
@@ -61,6 +65,7 @@ test('returns weighted error rate, peak daily p95, and scoped quality issues', a
   }]);
   assert.equal(body.data_quality.count, 3);
   assert.deepEqual(body.data_quality.issues.map(({ field }) => field), ['service', 'errors', 'p95_ms']);
+  assert.deepEqual(body.worsening_services, []);
 });
 
 test('returns all services in the window and a null rate for zero eligible requests', async () => {
@@ -68,11 +73,24 @@ test('returns all services in the window and a null rate for zero eligible reque
   const body = await response.json();
 
   assert.equal(response.status, 200);
-  assert.deepEqual(body.services.map(({ service }) => service), ['gateway', 'reports']);
+  assert.deepEqual(body.services.map(({ service }) => service), ['gateway', 'reports', 'search']);
   assert.equal(body.services[1].requests, 0);
   assert.equal(body.services[1].error_rate, null);
   assert.equal(body.services[1].peak_daily_p95, null);
   assert.equal(body.data_quality.count, 4);
+});
+
+test('flags a weighted increase even when the average of the daily rates falls', async () => {
+  const response = await fetch(`${origin}/api/summary`);
+  const { worsening_services: flags } = await response.json();
+
+  assert.equal(response.status, 200);
+  assert.deepEqual(flags, [{
+    service: 'search',
+    previous_error_rate: 19 / 1000,
+    recent_error_rate: 45 / 1000,
+    increase: 45 / 1000 - 19 / 1000,
+  }]);
 });
 
 test('returns an empty result for a service without rows in the window', async () => {
@@ -82,6 +100,7 @@ test('returns an empty result for a service without rows in the window', async (
   assert.deepEqual(await response.json(), {
     window: { from: '2026-10-24', to: '2026-10-30' },
     services: [],
+    worsening_services: [],
     data_quality: { count: 0, issues: [] },
   });
 });
