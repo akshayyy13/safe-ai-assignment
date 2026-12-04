@@ -3,7 +3,8 @@
 const assert = require('node:assert/strict');
 const { once } = require('node:events');
 const { after, before, test } = require('node:test');
-const { createApp } = require('../server');
+const productionApp = require('../server');
+const { createApp } = productionApp;
 
 const base = { service: 'gateway', requests: 100, errors: 10, p95_ms: 120, cost_usd: 1 };
 const rows = [
@@ -34,6 +35,10 @@ after(() => {
     server.close((error) => error ? reject(error) : resolve());
     server.closeIdleConnections?.();
   });
+});
+
+test('exports the Express request handler for hosted runtimes', () => {
+  assert.equal(typeof productionApp, 'function');
 });
 
 test('serves the dashboard page at the root URL', async () => {

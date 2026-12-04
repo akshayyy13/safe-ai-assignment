@@ -127,11 +127,13 @@ function createApp(sourceRows) {
   return app;
 }
 
+const app = createApp(require('./data/service-usage.json'));
+
 if (require.main === module) {
-  const sourceRows = require('./data/service-usage.json');
-  createApp(sourceRows).listen(3000, () => {
+  app.listen(3000, () => {
     console.log('Service usage dashboard listening on http://localhost:3000');
   });
 }
 
-module.exports = { createApp };
+module.exports = app;
+module.exports.createApp = createApp;
